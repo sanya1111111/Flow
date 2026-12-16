@@ -115,6 +115,7 @@ jobs:
           UPLOAD_OUTCOME: ${{ steps.upload_apk.outcome }}
         run: |
           TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
           if [ "$RELEASE_OUTCOME" = "success" ]; then
             gh release view "$TAG"
             RELEASE_STATUS="Published and verified (\`$TAG\`)"
@@ -131,6 +132,13 @@ jobs:
 
           {
             echo "## Debug APK Build Summary"
+            echo ""
+            echo "### DIRECT APK DOWNLOAD"
+            if [ "$RELEASE_OUTCOME" = "success" ]; then
+              echo "$DIRECT_URL"
+            else
+              echo "Unavailable because release failed (expected URL: $DIRECT_URL)"
+            fi
             echo ""
             echo "- **Release Tag:** \`$TAG\`"
             echo "- **Release Status:** $RELEASE_STATUS"
