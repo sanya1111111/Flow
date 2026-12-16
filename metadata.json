@@ -1,0 +1,8 @@
+{
+  "name": "Flow",
+  "description": "A privacy-respecting YouTube and YouTube Music client for Android with an on-device recommendation engine (FlowNeuro), SponsorBlock, DeArrow, synced lyrics, and local library management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
