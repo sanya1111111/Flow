@@ -1,0 +1,121 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-debug-apk:
+    name: Build & Publish Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify active Java version (>= 17)
+        run: |
+          java -version
+          JAVA_MAJOR=$(java -version 2>&1 | awk -F '"' '/version/ {print $2}' | awk -F '.' '{print ($1 == 1 ? $2 : $1)}')
+          echo "Detected Java major version: $JAVA_MAJOR"
+          if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 17 ]; then
+            echo "::error::Java 17 or higher is required, found: $JAVA_MAJOR"
+            exit 1
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f ./debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Verify Debug APK output
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Expected non-empty APK at $APK_PATH"
+            ls -laR app/build/outputs/apk || true
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK artifact
+        id: upload_apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        id: release_step
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_DIR="${{ runner.temp }}/release-assets"
+          mkdir -p "$RELEASE_DIR"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RELEASE_DIR/app-debug.apk"
+          gh release create "debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}" \
+            "$RELEASE_DIR/app-debug.apk" \
+            --target "${{ github.sha }}" \
+            --title "Debug APK Build #${{ github.run_number }}" \
+            --latest \
+            --notes "Auto-built debug APK for testing (signed with a temporary debug keystore, not intended for the Play Store). Run #${{ github.run_number }}, attempt ${{ github.run_attempt }}, commit ${{ github.sha }}."
+
+      - name: Verify release and write build summary
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_OUTCOME: ${{ steps.release_step.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload_apk.outcome }}
+        run: |
+          TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          if [ "$RELEASE_OUTCOME" = "success" ]; then
+            gh release view "$TAG"
+            RELEASE_STATUS="Published and verified (\`$TAG\`)"
+          else
+            echo "::warning::GitHub Release creation failed (outcome: $RELEASE_OUTCOME). Backup artifact app-debug-apk status: $UPLOAD_OUTCOME."
+            RELEASE_STATUS="Failed (outcome: \`$RELEASE_OUTCOME\`)"
+          fi
+
+          if [ "$UPLOAD_OUTCOME" = "success" ]; then
+            ARTIFACT_STATUS="Available (\`app-debug-apk\`)"
+          else
+            ARTIFACT_STATUS="Unavailable (outcome: \`$UPLOAD_OUTCOME\`)"
+          fi
+
+          {
+            echo "## Debug APK Build Summary"
+            echo ""
+            echo "- **Release Tag:** \`$TAG\`"
+            echo "- **Release Status:** $RELEASE_STATUS"
+            echo "- **Backup Artifact:** $ARTIFACT_STATUS"
+          } >> "$GITHUB_STEP_SUMMARY"
